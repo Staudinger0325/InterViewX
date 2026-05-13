@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.vite/
+.DS_Store
+*.log
+.env
+
+# Local project artifacts and large presentation/video files.
+中期/
+*.pptx
+*.key
+*.mov
+*.mp4
+*.mkv
+*.zip
