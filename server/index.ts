@@ -3,13 +3,15 @@ import express from "express";
 import multer from "multer";
 import { SERVER_PORT } from "./config.js";
 import { createSession, finishSession, handleCandidateMessage, handleCandidateMessageStream } from "./agents.js";
+import { getArchive, listArchives, loginProfile, saveArchive, toArchiveDetail, toArchiveRecord } from "./archive.js";
 import { advanceCodingQuestion, finishCodingPhase, requestCodingHint, startCodingQuestion, submitCodingAnswer } from "./coding.js";
 import { phaseProgress } from "./flow.js";
 import { createLipCue } from "./lipsync.js";
 import { parseSupplementalMaterialPdfs } from "./materials.js";
+import { getPracticeCatalog, handlePracticeAnswer, startPracticeSession } from "./practice.js";
 import { parseResumePdf } from "./resume.js";
 import { synthesizeSpeech } from "./tts.js";
-import type { CandidateInput, InterviewSession } from "./types.js";
+import type { ArchiveSnapshot, CandidateInput, InterviewSession, OwnerMode } from "./types.js";
 
 const app = express();
 const sessions = new Map<string, InterviewSession>();
@@ -21,10 +23,147 @@ const upload = multer({
 });
 
 app.use(cors());
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "5mb" }));
 
 app.get("/api/health", (_request, response) => {
   response.json({ ok: true, service: "interviewx-api" });
+});
+
+app.post("/api/auth/login", async (request, response) => {
+  try {
+    const profile = await loginProfile({
+      displayName: typeof request.body?.displayName === "string" ? request.body.displayName : undefined,
+      username: typeof request.body?.username === "string" ? request.body.username : undefined,
+      password: typeof request.body?.password === "string" ? request.body.password : undefined,
+      mode: request.body?.mode === "guest" ? "guest" : "user",
+      userId: typeof request.body?.userId === "string" ? request.body.userId : undefined
+    });
+    response.json({ profile });
+  } catch (error) {
+    response.status(500).json({ error: serializeError(error) });
+  }
+});
+
+app.get("/api/archive", async (request, response) => {
+  try {
+    const ownerId = String(request.query.ownerId ?? "");
+    const ownerMode = normalizeOwnerMode(String(request.query.ownerMode ?? "user"));
+    if (!ownerId) {
+      response.status(400).json({ error: "ownerId is required." });
+      return;
+    }
+    const archives = await listArchives(ownerId, ownerMode);
+    response.json({ archives: archives.map(toArchiveRecord) });
+  } catch (error) {
+    response.status(500).json({ error: serializeError(error) });
+  }
+});
+
+app.post("/api/archive/save", async (request, response) => {
+  try {
+    const ownerId = String(request.body?.ownerId ?? "");
+    const ownerMode = normalizeOwnerMode(String(request.body?.ownerMode ?? "user"));
+    const snapshot = request.body?.snapshot as ArchiveSnapshot | undefined;
+    if (!ownerId || !snapshot?.appState || !Array.isArray(snapshot.transcript)) {
+      response.status(400).json({ error: "ownerId and snapshot are required." });
+      return;
+    }
+    const sessionId =
+      typeof snapshot.appState.sessionId === "string"
+        ? snapshot.appState.sessionId
+        : typeof request.body?.sessionId === "string"
+          ? request.body.sessionId
+          : "";
+    const serverSession = sessionId ? sessions.get(sessionId) : undefined;
+    const archive = await saveArchive({
+      ownerId,
+      ownerMode,
+      archiveId: typeof request.body?.archiveId === "string" ? request.body.archiveId : undefined,
+      title: typeof request.body?.title === "string" ? request.body.title : undefined,
+      roleId: typeof request.body?.roleId === "string" ? request.body.roleId : serverSession?.roleId,
+      status: request.body?.status === "finished" ? "finished" : "paused",
+      stage: typeof request.body?.stage === "string" ? request.body.stage : undefined,
+      summary: typeof request.body?.summary === "string" ? request.body.summary : undefined,
+      snapshot,
+      serverSession
+    });
+    response.json({ archive: toArchiveRecord(archive) });
+  } catch (error) {
+    response.status(500).json({ error: serializeError(error) });
+  }
+});
+
+app.get("/api/archive/:archiveId", async (request, response) => {
+  try {
+    const ownerId = String(request.query.ownerId ?? "");
+    const ownerMode = normalizeOwnerMode(String(request.query.ownerMode ?? "user"));
+    if (!ownerId) {
+      response.status(400).json({ error: "ownerId is required." });
+      return;
+    }
+    const archive = await getArchive(request.params.archiveId, ownerId, ownerMode);
+    if (!archive) {
+      response.status(404).json({ error: "Archive not found." });
+      return;
+    }
+    response.json({ archive: toArchiveDetail(archive) });
+  } catch (error) {
+    response.status(500).json({ error: serializeError(error) });
+  }
+});
+
+app.post("/api/archive/:archiveId/resume", async (request, response) => {
+  try {
+    const ownerId = String(request.body?.ownerId ?? "");
+    const ownerMode = normalizeOwnerMode(String(request.body?.ownerMode ?? "user"));
+    if (!ownerId) {
+      response.status(400).json({ error: "ownerId is required." });
+      return;
+    }
+    const archive = await getArchive(request.params.archiveId, ownerId, ownerMode);
+    if (!archive) {
+      response.status(404).json({ error: "Archive not found." });
+      return;
+    }
+    if (archive.serverSession) {
+      sessions.set(archive.serverSession.id, archive.serverSession);
+    }
+    response.json({ archive: toArchiveDetail(archive), sessionRestored: Boolean(archive.serverSession) });
+  } catch (error) {
+    response.status(500).json({ error: serializeError(error) });
+  }
+});
+
+app.get("/api/practice/catalog", (_request, response) => {
+  response.json({ roles: getPracticeCatalog() });
+});
+
+app.post("/api/practice/session", (request, response) => {
+  try {
+    const practice = startPracticeSession({
+      roleId: typeof request.body?.roleId === "string" ? request.body.roleId : "post_training_algorithm",
+      moduleId: String(request.body?.moduleId ?? ""),
+      candidatePacket: request.body?.candidatePacket,
+      supplementalMaterials: Array.isArray(request.body?.supplementalMaterials) ? request.body.supplementalMaterials : []
+    });
+    response.json({ practice });
+  } catch (error) {
+    response.status(500).json({ error: serializeError(error) });
+  }
+});
+
+app.post("/api/practice/:practiceId/message", async (request, response) => {
+  try {
+    const answer = String(request.body?.answer ?? "").trim();
+    if (!answer) {
+      response.status(400).json({ error: "answer is required." });
+      return;
+    }
+    const result = await handlePracticeAnswer(request.params.practiceId, answer);
+    response.json(result);
+  } catch (error) {
+    response.status(500).json({ error: serializeError(error) });
+  }
 });
 
 app.post("/api/resume/parse", upload.single("resume"), async (request, response) => {
@@ -413,6 +552,10 @@ function ensureCodingPhase(session: InterviewSession, response: express.Response
   }
   response.status(409).json({ error: "当前不在算法编程环节，不能操作编程题。" });
   return false;
+}
+
+function normalizeOwnerMode(value: string): OwnerMode {
+  return value === "guest" ? "guest" : "user";
 }
 
 function writeSse(response: express.Response, event: string, data: unknown): void {

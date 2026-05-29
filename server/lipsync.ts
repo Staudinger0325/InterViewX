@@ -6,15 +6,15 @@ export function createLipCue(text: string): LipCue {
   const compact = text.replace(/\s+/g, "");
   const units = Array.from(compact).slice(0, 180);
   const cues: LipCue["cues"] = [];
-  const stepMs = 84;
+  const stepMs = 76;
 
   units.forEach((char, index) => {
     const punctuation = /[，。！？、,.!?;；:：]/.test(char);
-    const base = punctuation ? 0.03 : VOWELISH.test(char) ? 0.42 : 0.24;
-    const wave = punctuation ? 0 : Math.sin(index * 1.73) * 0.08;
+    const base = punctuation ? 0.02 : VOWELISH.test(char) ? 0.3 : 0.17;
+    const wave = punctuation ? 0 : Math.sin(index * 1.73) * 0.045;
     cues.push({
       t: index * stepMs,
-      openness: Math.max(0.03, Math.min(0.54, base + wave))
+      openness: Math.max(0.02, Math.min(0.38, base + wave))
     });
   });
 

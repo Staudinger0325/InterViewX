@@ -1,5 +1,9 @@
 import type {
   AvatarControl,
+  ArchiveDetailResponse,
+  ArchiveListResponse,
+  ArchiveSaveResponse,
+  ArchiveSnapshot,
   CandidatePacket,
   CodingHintResponse,
   CodingFinishResponse,
@@ -9,9 +13,14 @@ import type {
   FinishResponse,
   MaterialsParseResponse,
   MessageResponse,
+  OwnerMode,
+  PracticeCatalogResponse,
+  PracticeStartResponse,
+  PracticeTurnResponse,
   ResumeParseResponse,
   SessionResponse,
-  SupplementalMaterial
+  SupplementalMaterial,
+  UserProfile
 } from "./types";
 
 async function postJson<T>(url: string, body?: unknown): Promise<T> {
@@ -37,15 +46,79 @@ export function startSession(input: {
   supplementalMaterials?: SupplementalMaterial[];
   jobDescription: string;
   maxTurns: number;
+  roleId?: string;
 }): Promise<SessionResponse> {
   return postJson<SessionResponse>("/api/interview/session", input);
 }
 
-export async function parseResumePdf(file: File, jobDescription: string): Promise<ResumeParseResponse> {
+export function loginProfile(input: {
+  displayName?: string;
+  username?: string;
+  password?: string;
+  mode: OwnerMode;
+  userId?: string;
+}): Promise<{ profile: UserProfile }> {
+  return postJson<{ profile: UserProfile }>("/api/auth/login", input);
+}
+
+export async function listArchives(ownerId: string, ownerMode: OwnerMode): Promise<ArchiveListResponse> {
+  const params = new URLSearchParams({ ownerId, ownerMode });
+  const response = await fetch(`/api/archive?${params.toString()}`);
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(payload?.error ?? `Archive list failed with status ${response.status}`);
+  }
+  return (await response.json()) as ArchiveListResponse;
+}
+
+export function saveArchive(input: {
+  ownerId: string;
+  ownerMode: OwnerMode;
+  title?: string;
+  status: "paused" | "finished";
+  stage: string;
+  roleId: string;
+  snapshot: ArchiveSnapshot;
+  sessionId?: string | null;
+}): Promise<ArchiveSaveResponse> {
+  return postJson<ArchiveSaveResponse>("/api/archive/save", input);
+}
+
+export function resumeArchive(
+  archiveId: string,
+  ownerId: string,
+  ownerMode: OwnerMode
+): Promise<ArchiveDetailResponse> {
+  return postJson<ArchiveDetailResponse>(`/api/archive/${archiveId}/resume`, { ownerId, ownerMode });
+}
+
+export async function getPracticeCatalog(): Promise<PracticeCatalogResponse> {
+  const response = await fetch("/api/practice/catalog");
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(payload?.error ?? `Practice catalog failed with status ${response.status}`);
+  }
+  return (await response.json()) as PracticeCatalogResponse;
+}
+
+export function startPractice(input: {
+  roleId: string;
+  moduleId: string;
+  candidatePacket?: CandidatePacket;
+  supplementalMaterials?: SupplementalMaterial[];
+}): Promise<PracticeStartResponse> {
+  return postJson<PracticeStartResponse>("/api/practice/session", input);
+}
+
+export function sendPracticeAnswer(practiceId: string, answer: string): Promise<PracticeTurnResponse> {
+  return postJson<PracticeTurnResponse>(`/api/practice/${practiceId}/message`, { answer });
+}
+
+export async function parseResumePdf(file: File, jobDescription: string, roleId: string): Promise<ResumeParseResponse> {
   const formData = new FormData();
   formData.append("resume", file);
   formData.append("jobDescription", jobDescription);
-  formData.append("roleId", "post_training_algorithm");
+  formData.append("roleId", roleId);
 
   const response = await fetch("/api/resume/parse", {
     method: "POST",
@@ -60,11 +133,15 @@ export async function parseResumePdf(file: File, jobDescription: string): Promis
   return (await response.json()) as ResumeParseResponse;
 }
 
-export async function parseSupplementalMaterials(files: File[], jobDescription: string): Promise<MaterialsParseResponse> {
+export async function parseSupplementalMaterials(
+  files: File[],
+  jobDescription: string,
+  roleId: string
+): Promise<MaterialsParseResponse> {
   const formData = new FormData();
   files.forEach((file) => formData.append("materials", file));
   formData.append("jobDescription", jobDescription);
-  formData.append("roleId", "post_training_algorithm");
+  formData.append("roleId", roleId);
 
   const response = await fetch("/api/materials/parse", {
     method: "POST",

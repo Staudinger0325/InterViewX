@@ -1,9 +1,13 @@
 export type BehaviorSignal =
   | "neutral_listen"
+  | "attentive"
   | "polite_ask"
   | "thinking"
+  | "skeptical"
   | "serious_followup"
   | "encourage"
+  | "warm_smile"
+  | "firm_stop"
   | "summarize";
 
 export type AvatarGaze = "direct" | "review" | "down";
@@ -153,15 +157,17 @@ export type CodingDifficulty = "medium" | "hard";
 
 export interface CodingQuestion {
   id: string;
+  roleIds?: string[];
   kind: CodingQuestionKind;
   source: string;
   difficulty: CodingDifficulty;
   title: string;
   prompt: string;
-  language: "python";
+  language: "python" | "javascript" | "typescript" | "go" | "java";
   starterCode: string;
   constraints: string[];
   expectedSignals: string[];
+  solutionGuide?: string[];
   timeLimitMinutes: number;
 }
 
@@ -265,4 +271,85 @@ export interface EvaluationReport {
   }>;
   risks: string[];
   suggestions: string[];
+}
+
+export type OwnerMode = "user" | "guest";
+
+export interface UserProfile {
+  id: string;
+  mode: OwnerMode;
+  username?: string;
+  displayName: string;
+  createdAt: string;
+  lastActiveAt: string;
+}
+
+export interface ArchiveSnapshot {
+  appState: Record<string, unknown>;
+  transcript: Array<Record<string, unknown>>;
+  report?: EvaluationReport | null;
+  savedAt: string;
+}
+
+export interface InterviewArchive {
+  id: string;
+  ownerId: string;
+  ownerMode: OwnerMode;
+  title: string;
+  roleId: string;
+  status: "paused" | "finished";
+  stage: string;
+  summary: string;
+  createdAt: string;
+  updatedAt: string;
+  snapshot: ArchiveSnapshot;
+  serverSession?: InterviewSession;
+}
+
+export interface PracticeModule {
+  id: string;
+  title: string;
+  description: string;
+  kind: "fundamentals" | "project" | "paper" | "coding_ml" | "coding_leetcode";
+  targetTurns: number;
+  roleId: string;
+}
+
+export interface PracticeCatalogRole {
+  id: string;
+  title: string;
+  modules: PracticeModule[];
+}
+
+export interface PracticeMessage {
+  role: "coach" | "candidate";
+  content: string;
+  createdAt: string;
+}
+
+export interface PracticeState {
+  id: string;
+  roleId: string;
+  moduleId: string;
+  moduleTitle: string;
+  kind: PracticeModule["kind"];
+  turn: number;
+  targetTurns: number;
+  currentQuestion: string;
+  codingQuestion?: CodingQuestion;
+  messages: PracticeMessage[];
+  scores: number[];
+  createdAt: string;
+  updatedAt: string;
+  done: boolean;
+}
+
+export interface PracticeTurnFeedback {
+  feedback: string;
+  score: number;
+  strengths: string[];
+  gaps: string[];
+  nextQuestion: string;
+  done: boolean;
+  solutionGuide?: string[];
 }

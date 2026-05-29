@@ -1,12 +1,12 @@
-import { FAST_MODEL, STRONG_MODEL } from "./config.js";
+import { AGENT_PLANNING_CALLS, STRONG_MODEL } from "./config.js";
 import { candidatePacketToProfile, resolveCandidatePacket } from "./candidate.js";
 import {
   advanceFlowAfterCandidateAnswer,
   createInitialFlow,
   ensureTurnMatchesPhase,
   fallbackTurnForCurrentPhase,
-  OPENING_SELF_INTRO_QUESTION,
-  phaseTitle
+  phaseTitleForRole,
+  phaseTitleForSession
 } from "./flow.js";
 import { chatJson, chatText, chatTextStream } from "./llm.js";
 import { createLipCue } from "./lipsync.js";
@@ -43,8 +43,8 @@ export async function createSession(input: CandidateInput): Promise<{
     candidateProfile,
     supplementalMaterials: input.supplementalMaterials ?? []
   };
-  const firstQuestion = OPENING_SELF_INTRO_QUESTION;
   const role = getRole(input.roleId);
+  const firstQuestion = role.canonicalPlan.openingQuestion;
   const flow = createInitialFlow(candidatePacket);
   const session: InterviewSession = {
     id: crypto.randomUUID(),
@@ -52,7 +52,7 @@ export async function createSession(input: CandidateInput): Promise<{
     candidateProfile,
     candidatePacket,
     jobDescription: input.jobDescription,
-    maxTurns: clamp(input.maxTurns ?? 22, 12, 32),
+    maxTurns: clamp(input.maxTurns ?? 34, 16, 48),
     turn: 0,
     plan: clonePlan(role.canonicalPlan),
     flow,
@@ -65,7 +65,7 @@ export async function createSession(input: CandidateInput): Promise<{
         createdAt: new Date().toISOString(),
         behavior: "polite_ask",
         phase: "opening_self_intro",
-        stage: phaseTitle("opening_self_intro"),
+        stage: phaseTitleForRole(role.id, "opening_self_intro"),
         interviewIntent: "listen_self_intro"
       }
     ],
@@ -86,12 +86,27 @@ export async function createSession(input: CandidateInput): Promise<{
 
 async function enrichSessionPlanning(session: InterviewSession, input: CandidateInput): Promise<void> {
   try {
-    const [planResult, resumeResult] = await Promise.all([
-      preparationAgent(input),
-      resumeAnalysisAgent(input)
-    ]);
+    if (AGENT_PLANNING_CALLS === "off") {
+      session.memory.phaseNotes.opening_self_intro = mergeLimited(
+        session.memory.phaseNotes.opening_self_intro ?? [],
+        ["低成本模式：已跳过后台规划模型调用，使用岗位内置计划、本地动态编排和简历包规则。"],
+        2
+      );
+      return;
+    }
 
-    if (planResult.plan) {
+    const planPromise =
+      AGENT_PLANNING_CALLS === "full"
+        ? preparationAgent(input)
+        : Promise.resolve({
+            plan: clonePlan(session.plan),
+            providerStatus: "fallback" as const,
+            providerError: undefined
+          });
+    const resumePromise = resumeAnalysisAgent(input);
+    const [planResult, resumeResult] = await Promise.all([planPromise, resumePromise]);
+
+    if (AGENT_PLANNING_CALLS === "full" && planResult.plan) {
       session.plan = planResult.plan;
     }
     if (resumeResult.analysis) {
@@ -105,6 +120,12 @@ async function enrichSessionPlanning(session: InterviewSession, input: Candidate
       session.memory.phaseNotes.opening_self_intro = mergeLimited(
         session.memory.phaseNotes.opening_self_intro ?? [],
         [`后台规划降级：${providerError.slice(0, 180)}`],
+        2
+      );
+    } else if (AGENT_PLANNING_CALLS === "lite") {
+      session.memory.phaseNotes.opening_self_intro = mergeLimited(
+        session.memory.phaseNotes.opening_self_intro ?? [],
+        ["低成本模式：启动阶段仅执行简历深读 1 次调用，面试计划沿用岗位内置阶段并由动态编排器逐轮控制。"],
         2
       );
     }
@@ -209,7 +230,7 @@ export async function* handleCandidateMessageStream(
     user: prompt.user,
     temperature: 0.18,
     topP: 0.68,
-    maxTokens: 900,
+    maxTokens: 760,
     enableThinking: false,
     timeoutMs: 42000
   })) {
@@ -265,7 +286,7 @@ export async function finishSession(session: InterviewSession): Promise<{
     createdAt: new Date().toISOString(),
     behavior: "summarize",
     phase: "final_report",
-    stage: phaseTitle("final_report"),
+    stage: phaseTitleForSession(session, "final_report"),
     interviewIntent: "evaluation_summary"
   });
   session.flow.phase = "final_report";
@@ -294,7 +315,7 @@ async function preparationAgent(input: CandidateInput): Promise<{
     user: prompt.user,
     temperature: 0.1,
     topP: 0.62,
-    maxTokens: 2200,
+    maxTokens: 1400,
     enableThinking: false,
     timeoutMs: 42000
   });
@@ -323,7 +344,7 @@ async function resumeAnalysisAgent(input: CandidateInput): Promise<{
     user: prompt.user,
     temperature: 0.12,
     topP: 0.62,
-    maxTokens: 1800,
+    maxTokens: 1500,
     enableThinking: false,
     timeoutMs: 42000
   });
@@ -359,7 +380,7 @@ async function realtimeInterviewAgent(
     user: prompt.user,
     temperature: 0.18,
     topP: 0.68,
-    maxTokens: 900,
+    maxTokens: 760,
     enableThinking: false,
     timeoutMs: 42000
   });
@@ -419,7 +440,7 @@ async function evaluationAgent(session: InterviewSession): Promise<{
     user: prompt.user,
     temperature: 0.18,
     topP: 0.72,
-    maxTokens: 1600,
+    maxTokens: 1400,
     enableThinking: false,
     timeoutMs: 42000
   });
@@ -469,18 +490,18 @@ function codingWorkspaceGuardTurn(session: InterviewSession): InterviewTurnResul
   return {
     interviewerReply: "当前是算法编程环节。请不要在聊天框里提交代码；请在下方专用代码编辑器完成实现，点击“提交评估”后再选择下一题或完成编程环节。",
     isFollowUp: false,
-    stage: phaseTitle("coding_oral"),
+    stage: phaseTitleForSession(session, "coding_oral"),
     phase: "coding_oral",
     interviewIntent: "guard_coding_workspace",
     evidenceTarget: "专用代码编辑器中的代码、用时、提示和评估结果",
     resumeAnchor: "",
     avatar: {
-      behavior: "polite_ask",
+      behavior: "firm_stop",
       intensity: 0.62,
       gaze: "review",
       pose: "neutral"
     },
-    behavior: "polite_ask",
+    behavior: "firm_stop",
     shouldFinish: false,
     memoryNotes: {
       summaryDelta: "候选人尝试通过聊天框提交编程内容，系统未推进面试流程。",
@@ -708,7 +729,7 @@ function appendCandidateMessage(session: InterviewSession, answer: string): void
     content: answer,
     createdAt: new Date().toISOString(),
     phase: previousAssistant?.phase ?? session.flow.phase,
-    stage: previousAssistant?.stage ?? phaseTitle(session.flow.phase)
+    stage: previousAssistant?.stage ?? phaseTitleForSession(session)
   };
   session.messages.push(candidateMessage);
   session.memory.shortTerm.push(candidateMessage);

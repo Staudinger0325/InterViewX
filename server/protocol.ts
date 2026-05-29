@@ -1,4 +1,4 @@
-import { phaseTitle } from "./flow.js";
+import { phaseTitleForSession } from "./flow.js";
 import type {
   AvatarControl,
   AvatarGaze,
@@ -11,15 +11,19 @@ import type {
 
 const behaviorValues: BehaviorSignal[] = [
   "neutral_listen",
+  "attentive",
   "polite_ask",
   "thinking",
+  "skeptical",
   "serious_followup",
   "encourage",
+  "warm_smile",
+  "firm_stop",
   "summarize"
 ];
 
 export const TURN_XML_CONTRACT = `<turn>
-  <avatar behavior="polite_ask|serious_followup|encourage|summarize" intensity="0.0-1.0" gaze="direct|review|down" pose="neutral|lean_in|lean_back"/>
+  <avatar behavior="attentive|polite_ask|skeptical|serious_followup|encourage|warm_smile|firm_stop|summarize" intensity="0.0-1.0" gaze="direct|review|down" pose="neutral|lean_in|lean_back"/>
   <speak>面试官对候选人说的话。只问一个主问题，80-180字，禁止讲课式长答案。为了低延迟，必须紧跟 avatar 之后输出。</speak>
   <phase>opening_self_intro|resume_anchor|project_deep_dive|paper_deep_dive|fundamentals_bridge|coding_oral|candidate_questions|final_report</phase>
   <stage>当前面试阶段中文名，必须与 phase 对应</stage>
@@ -39,7 +43,7 @@ export const TURN_XML_CONTRACT = `<turn>
 export function parseTurnXml(xml: string, session: InterviewSession): InterviewTurnResult {
   const speak = pickTag(xml, "speak") || extractLooseSpeech(xml);
   const phase = normalizePhase(pickTag(xml, "phase"), session.flow.phase);
-  const stage = pickTag(xml, "stage") || phaseTitle(phase);
+  const stage = pickTag(xml, "stage") || phaseTitleForSession(session, phase);
   const avatar = extractAvatarControl(xml);
   const behavior = avatar.behavior;
   const isFollowUp = parseBoolean(pickTag(xml, "follow_up"), behavior === "serious_followup");
@@ -94,8 +98,11 @@ function normalizePose(value: string | undefined, behavior: BehaviorSignal): Ava
   if (behavior === "serious_followup") {
     return "lean_in";
   }
-  if (behavior === "encourage" || behavior === "summarize") {
+  if (behavior === "encourage" || behavior === "warm_smile" || behavior === "summarize") {
     return "lean_back";
+  }
+  if (behavior === "firm_stop" || behavior === "skeptical") {
+    return "lean_in";
   }
   return "neutral";
 }
@@ -105,7 +112,7 @@ export function normalizeBehavior(value: string | undefined): BehaviorSignal {
 }
 
 export function currentStage(session: InterviewSession): string {
-  return phaseTitle(session.flow.phase);
+  return phaseTitleForSession(session);
 }
 
 export function extractSpeakFragment(buffer: string): string {

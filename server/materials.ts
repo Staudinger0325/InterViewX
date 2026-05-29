@@ -43,7 +43,7 @@ export async function parseSupplementalMaterialPdfs(params: {
         user: prompt.user,
         temperature: 0.08,
         topP: 0.55,
-        maxTokens: 1800,
+        maxTokens: 1400,
         enableThinking: false,
         timeoutMs: 60000
       });

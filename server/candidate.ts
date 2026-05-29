@@ -128,13 +128,20 @@ export function resolveCandidatePacket(input: CandidateInput): CandidatePacket {
   }
 
   if (input.candidateProfile?.trim()) {
+    const targetRole = inferTargetRoleFromJob(input.jobDescription);
     return {
       ...DEFAULT_CANDIDATE_PACKET,
-      background: `${DEFAULT_CANDIDATE_PACKET.background}\n用户补充资料：${input.candidateProfile.trim()}`
+      targetRole,
+      background: `目标岗位：${targetRole}。用户补充资料：${input.candidateProfile.trim()}`
     };
   }
 
   return DEFAULT_CANDIDATE_PACKET;
+}
+
+function inferTargetRoleFromJob(jobDescription: string | undefined): string {
+  const role = jobDescription?.match(/岗位[:：]\s*([^。\n]+)/)?.[1]?.trim();
+  return role || DEFAULT_CANDIDATE_PACKET.targetRole;
 }
 
 export function candidatePacketToProfile(packet: CandidatePacket): string {

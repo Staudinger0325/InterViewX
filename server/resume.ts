@@ -34,7 +34,7 @@ export async function parseResumePdf(params: {
     user: prompt.user,
     temperature: 0.08,
     topP: 0.55,
-    maxTokens: 3600,
+    maxTokens: 3000,
     enableThinking: false,
     timeoutMs: 60000
   });
@@ -236,13 +236,21 @@ function inferSkills(text: string): string[] {
     "DeepSpeed",
     "vLLM",
     "CUDA",
+    "Triton",
     "C++",
     "Java",
     "Go",
     "SQL",
+    "MySQL",
+    "PostgreSQL",
+    "Redis",
+    "Kafka",
     "Spark",
     "Docker",
     "Kubernetes",
+    "Prometheus",
+    "OpenTelemetry",
+    "Terraform",
     "Linux"
   ];
   const hits = known.filter((skill) => new RegExp(skill.replace("+", "\\+"), "i").test(text));

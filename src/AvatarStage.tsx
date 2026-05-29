@@ -13,9 +13,13 @@ const AVATAR_SOURCES = [
 
 const AVATAR_TEST_PRESETS = [
   { label: "默认", behavior: "neutral_listen", intensity: 0.55, gaze: "direct", pose: "neutral" },
+  { label: "倾听", behavior: "attentive", intensity: 0.58, gaze: "direct", pose: "neutral" },
   { label: "发问", behavior: "polite_ask", intensity: 0.72, gaze: "direct", pose: "neutral" },
+  { label: "怀疑", behavior: "skeptical", intensity: 0.88, gaze: "direct", pose: "lean_in" },
   { label: "严肃前倾", behavior: "serious_followup", intensity: 0.96, gaze: "direct", pose: "lean_in" },
   { label: "鼓励后仰", behavior: "encourage", intensity: 0.82, gaze: "direct", pose: "lean_back" },
+  { label: "温和微笑", behavior: "warm_smile", intensity: 0.72, gaze: "direct", pose: "lean_back" },
+  { label: "纠偏", behavior: "firm_stop", intensity: 0.9, gaze: "direct", pose: "lean_in" },
   { label: "低头思考", behavior: "thinking", intensity: 0.72, gaze: "down", pose: "neutral" },
   { label: "审阅代码", behavior: "polite_ask", intensity: 0.72, gaze: "review", pose: "lean_in" }
 ] satisfies Array<{ label: string; behavior: BehaviorSignal; intensity: number; gaze: AvatarGaze; pose: AvatarPose }>;
@@ -57,6 +61,7 @@ interface AvatarRig {
   bones: RigBones;
   mixer?: THREE.AnimationMixer;
   fallback?: FallbackRig;
+  gestures?: GestureRig;
 }
 
 interface FallbackRig {
@@ -66,6 +71,14 @@ interface FallbackRig {
   browRight: THREE.Mesh;
   eyeLeft: THREE.Mesh;
   eyeRight: THREE.Mesh;
+}
+
+interface GestureRig {
+  group: THREE.Group;
+  leftHand: THREE.Mesh;
+  rightHand: THREE.Mesh;
+  leftSleeve: THREE.Mesh;
+  rightSleeve: THREE.Mesh;
 }
 
 interface LatestState {
@@ -121,9 +134,9 @@ export function AvatarStage({ behavior, intensity, gaze, pose, lipCue, active }:
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#edf0eb");
 
-    const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 100);
-    camera.position.set(0, 0.88, 4.72);
-    camera.lookAt(0, 0.58, 0);
+    const camera = new THREE.PerspectiveCamera(24, 1, 0.1, 100);
+    camera.position.set(0, 0.82, 6.65);
+    camera.lookAt(0, 0.72, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -157,6 +170,7 @@ export function AvatarStage({ behavior, intensity, gaze, pose, lipCue, active }:
       bones: {}
     };
     scene.add(rig.root);
+    rig.gestures = createGestureRig(rig.root);
 
     let disposed = false;
     const loader = new GLTFLoader();
@@ -193,14 +207,10 @@ export function AvatarStage({ behavior, intensity, gaze, pose, lipCue, active }:
     const clock = new THREE.Clock();
     let frameId = 0;
 
-    const resize = () => {
-      const width = container.clientWidth;
-      const height = container.clientHeight;
-      camera.aspect = width / Math.max(1, height);
-      camera.updateProjectionMatrix();
-      renderer.setSize(width, height, false);
-    };
+    const resize = () => resizeStage(container, renderer, camera);
     resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(container);
     window.addEventListener("resize", resize);
 
     const render = () => {
@@ -213,6 +223,7 @@ export function AvatarStage({ behavior, intensity, gaze, pose, lipCue, active }:
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
+      observer.disconnect();
       window.removeEventListener("resize", resize);
       renderer.dispose();
       container.removeChild(renderer.domElement);
@@ -226,6 +237,10 @@ export function AvatarStage({ behavior, intensity, gaze, pose, lipCue, active }:
       <div className="avatar-crop-mask avatar-crop-left" />
       <div className="avatar-crop-mask avatar-crop-right" />
       <div className="avatar-desk-overlay" aria-hidden="true">
+        <div className={`avatar-gesture avatar-gesture-${effectiveBehavior}`}>
+          <span className="avatar-hand avatar-hand-left" />
+          <span className="avatar-hand avatar-hand-right" />
+        </div>
         <div className="avatar-desk-top">
           <span className="avatar-laptop" />
           <span className="avatar-nameplate">INTERVIEWER</span>
@@ -266,15 +281,16 @@ export function AvatarStage({ behavior, intensity, gaze, pose, lipCue, active }:
 }
 
 function prepareLoadedAvatar(avatar: THREE.Group, rig: AvatarRig, kind: "rpm") {
+  poseInterviewerSkeleton(avatar);
+  avatar.updateWorldMatrix(true, true);
   const box = new THREE.Box3().setFromObject(avatar);
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const targetHeight = kind === "rpm" ? 5.0 : 2.85;
+  const targetHeight = kind === "rpm" ? 4.48 : 2.85;
   const scale = targetHeight / Math.max(0.1, size.y);
   avatar.scale.setScalar(scale);
-  avatar.position.set(-center.x * scale, -center.y * scale - 1.34, -center.z * scale + 0.02);
-  avatar.rotation.y = 0.02;
-  poseInterviewerSkeleton(avatar);
+  avatar.position.set(-center.x * scale, -center.y * scale - 1.12, -center.z * scale - 0.08);
+  avatar.rotation.y = 0;
   rig.bones = captureRigBones(avatar);
 
   avatar.traverse((child) => {
@@ -302,6 +318,18 @@ function prepareLoadedAvatar(avatar: THREE.Group, rig: AvatarRig, kind: "rpm") {
       });
     }
   });
+}
+
+function resizeStage(container: HTMLDivElement, renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+  const width = Math.max(1, container.clientWidth);
+  const height = Math.max(1, container.clientHeight);
+  const aspect = width / height;
+  camera.aspect = aspect;
+  camera.fov = aspect > 1.35 ? 21.5 : aspect < 0.74 ? 25 : 23;
+  camera.position.set(0, aspect > 1.35 ? 0.86 : 0.82, aspect > 1.35 ? 7.35 : 6.7);
+  camera.lookAt(0, aspect > 1.35 ? 0.66 : 0.72, 0);
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height, true);
 }
 
 function captureRigBones(avatar: THREE.Group): RigBones {
@@ -348,7 +376,7 @@ function poseInterviewerSkeleton(avatar: THREE.Group) {
     collapseArmChain(rightArm);
   }
   if (spine2) {
-    spine2.rotation.x += 0.02;
+    spine2.rotation.x += -0.035;
   }
 }
 
@@ -472,6 +500,50 @@ function createInterviewDesk(): THREE.Group {
   return group;
 }
 
+function createGestureRig(root: THREE.Group): GestureRig {
+  const group = new THREE.Group();
+  group.position.set(0, 0, 0.18);
+  root.add(group);
+
+  const sleeveMaterial = new THREE.MeshStandardMaterial({
+    color: "#2e3430",
+    roughness: 0.72,
+    metalness: 0.02
+  });
+  const skinMaterial = new THREE.MeshStandardMaterial({
+    color: "#bd8d6a",
+    roughness: 0.58
+  });
+
+  const leftSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.58, 12, 20), sleeveMaterial);
+  leftSleeve.position.set(-0.58, -0.58, 0.62);
+  leftSleeve.rotation.set(1.02, 0.1, -0.92);
+  leftSleeve.castShadow = true;
+  group.add(leftSleeve);
+
+  const rightSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.58, 12, 20), sleeveMaterial);
+  rightSleeve.position.set(0.58, -0.58, 0.62);
+  rightSleeve.rotation.set(1.02, -0.1, 0.92);
+  rightSleeve.castShadow = true;
+  group.add(rightSleeve);
+
+  const leftHand = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.16, 12, 24), skinMaterial);
+  leftHand.position.set(-0.39, -0.38, 1.02);
+  leftHand.rotation.set(1.35, 0.12, -0.52);
+  leftHand.scale.set(1, 0.72, 1.18);
+  leftHand.castShadow = true;
+  group.add(leftHand);
+
+  const rightHand = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.16, 12, 24), skinMaterial);
+  rightHand.position.set(0.39, -0.38, 1.02);
+  rightHand.rotation.set(1.35, -0.12, 0.52);
+  rightHand.scale.set(1, 0.72, 1.18);
+  rightHand.castShadow = true;
+  group.add(rightHand);
+
+  return { group, leftHand, rightHand, leftSleeve, rightSleeve };
+}
+
 function createFallbackRig(root: THREE.Group): FallbackRig {
   const skin = new THREE.MeshStandardMaterial({ color: "#b88967", roughness: 0.62 });
   const dark = new THREE.MeshStandardMaterial({ color: "#1f211e", roughness: 0.5 });
@@ -529,13 +601,15 @@ function animateRig(rig: AvatarRig, latest: LatestState, elapsed: number) {
   const gaze = gazeFor(latest.gaze);
   const pose = poseFor(latest.pose, latest.intensity);
   const speakingElapsed = performance.now() - latest.speechStartedAt;
+  const cueOpen = cueOpenness(latest.lipCue, speakingElapsed);
   const mouthOpen = latest.active
-    ? Math.min(0.42, Math.max(expression.baseMouth, cueOpenness(latest.lipCue, speakingElapsed)))
-    : 0.03;
+    ? THREE.MathUtils.clamp(Math.max(expression.baseMouth, cueOpen * 0.9 + expression.baseMouth * 0.35), 0.018, 0.42)
+    : 0.025;
   const blink = Math.pow(Math.max(0, Math.sin(elapsed * 2.2)), 38);
   const breath = Math.sin(elapsed * 0.82) * 0.01;
   const microYaw = Math.sin(elapsed * 0.5) * 0.018;
-  const microPitch = Math.sin(elapsed * 0.42) * 0.008;
+  const behaviorNod = latest.behavior === "attentive" || latest.behavior === "polite_ask" ? Math.sin(elapsed * 1.12) * 0.006 : 0;
+  const microPitch = Math.sin(elapsed * 0.42) * 0.008 + behaviorNod;
 
   rig.mixer?.update(1 / 60);
 
@@ -547,12 +621,13 @@ function animateRig(rig: AvatarRig, latest: LatestState, elapsed: number) {
   const nextScale = THREE.MathUtils.lerp(currentScale, pose.scale, 0.08);
   rig.root.scale.setScalar(nextScale);
   applySkeletonPose(rig, expression, gaze, pose, microYaw, microPitch);
+  animateGestures(rig.gestures, latest.behavior, latest.intensity, elapsed, mouthOpen);
 
   if (rig.morphMeshes.length) {
     for (const morph of rig.morphMeshes) {
       dampMorph(morph, ["jawOpen", "mouthOpen", "viseme_aa"], mouthOpen);
-      dampMorph(morph, ["viseme_O", "mouthFunnel"], mouthOpen * 0.42 + expression.mouthFunnel);
-      dampMorph(morph, ["viseme_E", "viseme_I"], mouthOpen * 0.22);
+      dampMorph(morph, ["viseme_O", "mouthFunnel"], mouthOpen * 0.26 + expression.mouthFunnel);
+      dampMorph(morph, ["viseme_E", "viseme_I"], mouthOpen * 0.16);
       dampMorph(morph, ["mouthSmile", "mouthSmile_L", "mouthSmileLeft", "mouthSmile_R", "mouthSmileRight"], expression.smile);
       dampMorph(morph, ["mouthFrownLeft", "mouthFrownRight"], expression.frown);
       dampMorph(morph, ["mouthPressLeft", "mouthPressRight"], expression.mouthPress);
@@ -578,13 +653,136 @@ function animateRig(rig: AvatarRig, latest: LatestState, elapsed: number) {
     const fallback = rig.fallback;
     fallback.head.rotation.y = rig.root.rotation.y * 0.55;
     fallback.head.rotation.x = rig.root.rotation.x * 0.55;
-    fallback.mouth.scale.y = THREE.MathUtils.lerp(fallback.mouth.scale.y, 0.2 + mouthOpen * 1.2, 0.3);
+    fallback.mouth.scale.y = THREE.MathUtils.lerp(fallback.mouth.scale.y, 0.16 + mouthOpen * 0.74, 0.28);
     fallback.browLeft.rotation.z = THREE.MathUtils.lerp(fallback.browLeft.rotation.z, expression.browAngle, 0.2);
     fallback.browRight.rotation.z = THREE.MathUtils.lerp(fallback.browRight.rotation.z, -expression.browAngle, 0.2);
     const eyeScale = Math.max(0.08, 0.62 - blink);
     fallback.eyeLeft.scale.y = THREE.MathUtils.lerp(fallback.eyeLeft.scale.y, eyeScale, 0.25);
     fallback.eyeRight.scale.y = THREE.MathUtils.lerp(fallback.eyeRight.scale.y, eyeScale, 0.25);
   }
+}
+
+function animateGestures(
+  gestures: GestureRig | undefined,
+  behavior: BehaviorSignal,
+  intensity: number,
+  elapsed: number,
+  mouthOpen: number
+) {
+  if (!gestures) {
+    return;
+  }
+
+  const strength = THREE.MathUtils.clamp(intensity, 0.25, 1);
+  const pulse = Math.sin(elapsed * 2.4) * 0.012 + mouthOpen * 0.05;
+  const target = gestureTargetFor(behavior, strength, pulse);
+
+  gestures.group.position.x = THREE.MathUtils.lerp(gestures.group.position.x, target.groupX, 0.1);
+  gestures.group.position.y = THREE.MathUtils.lerp(gestures.group.position.y, target.groupY, 0.1);
+  gestures.group.position.z = THREE.MathUtils.lerp(gestures.group.position.z, target.groupZ, 0.1);
+
+  applyObjectPose(
+    gestures.leftHand,
+    target.leftHand.position,
+    target.leftHand.rotation,
+    target.leftHand.scale,
+    0.16
+  );
+  applyObjectPose(
+    gestures.rightHand,
+    target.rightHand.position,
+    target.rightHand.rotation,
+    target.rightHand.scale,
+    0.16
+  );
+  applyObjectPose(
+    gestures.leftSleeve,
+    target.leftSleeve.position,
+    target.leftSleeve.rotation,
+    new THREE.Vector3(1, 1, 1),
+    0.14
+  );
+  applyObjectPose(
+    gestures.rightSleeve,
+    target.rightSleeve.position,
+    target.rightSleeve.rotation,
+    new THREE.Vector3(1, 1, 1),
+    0.14
+  );
+}
+
+function gestureTargetFor(behavior: BehaviorSignal, strength: number, pulse: number) {
+  const base = {
+    groupX: 0,
+    groupY: 0,
+    groupZ: 0.18,
+    leftHand: {
+      position: new THREE.Vector3(-0.39, -0.38, 1.02),
+      rotation: new THREE.Euler(1.35, 0.12, -0.52),
+      scale: new THREE.Vector3(1, 0.72, 1.18)
+    },
+    rightHand: {
+      position: new THREE.Vector3(0.39, -0.38, 1.02),
+      rotation: new THREE.Euler(1.35, -0.12, 0.52),
+      scale: new THREE.Vector3(1, 0.72, 1.18)
+    },
+    leftSleeve: {
+      position: new THREE.Vector3(-0.58, -0.58, 0.62),
+      rotation: new THREE.Euler(1.02, 0.1, -0.92)
+    },
+    rightSleeve: {
+      position: new THREE.Vector3(0.58, -0.58, 0.62),
+      rotation: new THREE.Euler(1.02, -0.1, 0.92)
+    }
+  };
+
+  if (behavior === "polite_ask" || behavior === "summarize") {
+    base.rightHand.position.set(0.31, -0.32 + pulse, 1.08 + strength * 0.06);
+    base.rightHand.rotation.set(1.22, -0.2, 0.2);
+    base.rightSleeve.rotation.set(0.96, -0.18, 0.72);
+  }
+  if (behavior === "attentive") {
+    base.leftHand.position.y += pulse * 0.45;
+    base.rightHand.position.y += pulse * 0.45;
+  }
+  if (behavior === "thinking") {
+    base.rightHand.position.set(0.24, -0.2 + pulse, 0.92);
+    base.rightHand.rotation.set(0.92, -0.34, 0.08);
+    base.rightSleeve.position.set(0.48, -0.42, 0.58);
+    base.rightSleeve.rotation.set(0.98, -0.26, 0.62);
+  }
+  if (behavior === "skeptical" || behavior === "serious_followup" || behavior === "firm_stop") {
+    base.groupZ += 0.06 * strength;
+    base.leftHand.position.set(-0.32, -0.31 + pulse, 1.08);
+    base.rightHand.position.set(0.32, -0.31 + pulse, 1.08);
+    base.leftHand.rotation.set(1.24, 0.18, -0.32);
+    base.rightHand.rotation.set(1.24, -0.18, 0.32);
+    base.leftSleeve.rotation.set(0.94, 0.16, -0.72);
+    base.rightSleeve.rotation.set(0.94, -0.16, 0.72);
+  }
+  if (behavior === "encourage" || behavior === "warm_smile") {
+    base.groupZ -= 0.02;
+    base.leftHand.position.set(-0.45, -0.36 + pulse, 1.05);
+    base.rightHand.position.set(0.45, -0.36 + pulse, 1.05);
+    base.leftHand.rotation.set(1.28, 0.08, -0.72);
+    base.rightHand.rotation.set(1.28, -0.08, 0.72);
+  }
+
+  return base;
+}
+
+function applyObjectPose(
+  object: THREE.Object3D,
+  position: THREE.Vector3,
+  rotation: THREE.Euler,
+  scale: THREE.Vector3,
+  alpha: number
+) {
+  object.position.lerp(position, alpha);
+  object.rotation.x = THREE.MathUtils.lerp(object.rotation.x, rotation.x, alpha);
+  object.rotation.y = THREE.MathUtils.lerp(object.rotation.y, rotation.y, alpha);
+  object.rotation.z = THREE.MathUtils.lerp(object.rotation.z, rotation.z, alpha);
+  object.scale.lerp(scale, alpha);
 }
 
 function applySkeletonPose(
@@ -658,11 +856,11 @@ function poseFor(pose: AvatarPose, intensity: number) {
       z: 0.055 + strength * 0.035,
       rootPitch: 0.004,
       rootYaw: 0.006,
-      spinePitch: 0.12 + strength * 0.035,
+      spinePitch: 0.08 + strength * 0.032,
       spineYaw: 0.01,
       spineRoll: 0,
-      neckPitch: 0.035,
-      headPitch: 0.032,
+      neckPitch: -0.032,
+      headPitch: -0.052,
       headYaw: 0.018,
       headRoll: 0.008
     };
@@ -677,8 +875,8 @@ function poseFor(pose: AvatarPose, intensity: number) {
       spinePitch: -0.085 - strength * 0.025,
       spineYaw: -0.008,
       spineRoll: 0,
-      neckPitch: -0.018,
-      headPitch: -0.02,
+      neckPitch: -0.058,
+      headPitch: -0.068,
       headYaw: -0.01,
       headRoll: -0.004
     };
@@ -689,11 +887,11 @@ function poseFor(pose: AvatarPose, intensity: number) {
     z: 0,
     rootPitch: 0,
     rootYaw: 0,
-    spinePitch: -0.015,
+    spinePitch: -0.045,
     spineYaw: 0,
     spineRoll: 0,
-    neckPitch: 0.018,
-    headPitch: 0.04,
+    neckPitch: -0.042,
+    headPitch: -0.06,
     headYaw: 0,
     headRoll: 0
   };
@@ -713,23 +911,44 @@ function cueOpenness(lipCue: LipCue, elapsedMs: number): number {
   if (elapsedMs > lipCue.durationMs || lipCue.cues.length === 0) {
     return 0;
   }
-  let selected = lipCue.cues[0];
-  for (const cue of lipCue.cues) {
-    if (cue.t <= elapsedMs) {
-      selected = cue;
-    } else {
-      break;
+  for (let index = 0; index < lipCue.cues.length - 1; index += 1) {
+    const current = lipCue.cues[index];
+    const next = lipCue.cues[index + 1];
+    if (elapsedMs >= current.t && elapsedMs <= next.t) {
+      const span = Math.max(1, next.t - current.t);
+      const alpha = THREE.MathUtils.clamp((elapsedMs - current.t) / span, 0, 1);
+      return THREE.MathUtils.lerp(current.openness, next.openness, alpha);
     }
   }
-  return selected.openness;
+  return lipCue.cues[lipCue.cues.length - 1].openness;
 }
 
 function expressionFor(behavior: BehaviorSignal) {
   switch (behavior) {
+    case "attentive":
+      return {
+        headYaw: -0.01,
+        headPitch: -0.016,
+        headRoll: -0.008,
+        smile: 0.16,
+        frown: 0,
+        mouthPress: 0.02,
+        mouthFunnel: 0,
+        browDown: 0.02,
+        browUp: 0.12,
+        squint: 0.02,
+        eyeWide: 0.04,
+        upperLip: 0.01,
+        cheekSquint: 0.02,
+        noseSneer: 0,
+        dimple: 0.02,
+        browAngle: 0.03,
+        baseMouth: 0.025
+      };
     case "thinking":
       return {
         headYaw: -0.04,
-        headPitch: 0.075,
+        headPitch: 0.045,
         headRoll: -0.02,
         smile: 0.02,
         frown: 0.05,
@@ -746,10 +965,30 @@ function expressionFor(behavior: BehaviorSignal) {
         browAngle: -0.12,
         baseMouth: 0.02
       };
+    case "skeptical":
+      return {
+        headYaw: 0.018,
+        headPitch: -0.006,
+        headRoll: 0.018,
+        smile: 0.01,
+        frown: 0.34,
+        mouthPress: 0.34,
+        mouthFunnel: 0.01,
+        browDown: 0.58,
+        browUp: 0.04,
+        squint: 0.3,
+        eyeWide: 0,
+        upperLip: 0.03,
+        cheekSquint: 0.08,
+        noseSneer: 0.06,
+        dimple: 0,
+        browAngle: -0.18,
+        baseMouth: 0.035
+      };
     case "serious_followup":
       return {
         headYaw: 0.015,
-        headPitch: 0.026,
+        headPitch: -0.012,
         headRoll: 0.006,
         smile: 0,
         frown: 0.56,
@@ -769,7 +1008,7 @@ function expressionFor(behavior: BehaviorSignal) {
     case "encourage":
       return {
         headYaw: 0,
-        headPitch: -0.018,
+        headPitch: -0.032,
         headRoll: -0.012,
         smile: 0.88,
         frown: 0,
@@ -786,10 +1025,50 @@ function expressionFor(behavior: BehaviorSignal) {
         browAngle: 0.1,
         baseMouth: 0.08
       };
+    case "warm_smile":
+      return {
+        headYaw: 0,
+        headPitch: -0.034,
+        headRoll: -0.01,
+        smile: 0.68,
+        frown: 0,
+        mouthPress: 0,
+        mouthFunnel: 0,
+        browDown: 0,
+        browUp: 0.22,
+        squint: 0.1,
+        eyeWide: 0.02,
+        upperLip: 0.08,
+        cheekSquint: 0.18,
+        noseSneer: 0,
+        dimple: 0.1,
+        browAngle: 0.08,
+        baseMouth: 0.06
+      };
+    case "firm_stop":
+      return {
+        headYaw: 0,
+        headPitch: -0.02,
+        headRoll: 0,
+        smile: 0,
+        frown: 0.66,
+        mouthPress: 0.52,
+        mouthFunnel: 0,
+        browDown: 0.92,
+        browUp: 0,
+        squint: 0.42,
+        eyeWide: 0.02,
+        upperLip: 0.02,
+        cheekSquint: 0.12,
+        noseSneer: 0.1,
+        dimple: 0,
+        browAngle: -0.24,
+        baseMouth: 0.03
+      };
     case "summarize":
       return {
         headYaw: 0,
-        headPitch: 0.035,
+        headPitch: -0.026,
         headRoll: 0,
         smile: 0.42,
         frown: 0,
@@ -809,7 +1088,7 @@ function expressionFor(behavior: BehaviorSignal) {
     case "polite_ask":
       return {
         headYaw: 0,
-        headPitch: 0.035,
+        headPitch: -0.018,
         headRoll: 0.006,
         smile: 0.34,
         frown: 0,
@@ -830,7 +1109,7 @@ function expressionFor(behavior: BehaviorSignal) {
     default:
       return {
         headYaw: 0,
-        headPitch: 0.035,
+        headPitch: -0.016,
         headRoll: 0,
         smile: 0.12,
         frown: 0,
@@ -868,10 +1147,14 @@ function disposeObject(object: THREE.Object3D) {
 function behaviorLabel(behavior: BehaviorSignal): string {
   const labels: Record<BehaviorSignal, string> = {
     neutral_listen: "倾听",
+    attentive: "专注",
     polite_ask: "发问",
     thinking: "思考",
+    skeptical: "核验",
     serious_followup: "追问",
     encourage: "鼓励",
+    warm_smile: "微笑",
+    firm_stop: "纠偏",
     summarize: "总结"
   };
   return labels[behavior];
